@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/samples/">
+    <Project Path="samples/MiniJobs.Playground/MiniJobs.Playground.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/MiniJobs/MiniJobs.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniJobs.Tests/MiniJobs.Tests.csproj" />
+  </Folder>
+</Solution>
