@@ -1,9 +1,7 @@
 ﻿using MiniJobs;
 
-var a = JobId.New();
-var b = JobId.New();
+var options = new JobProcessorOptions { WorkerCount = 4 };
+Console.WriteLine(options.WorkerCount);
+Console.WriteLine(options.QueueCapacity);
 
-Console.WriteLine(a);
-Console.WriteLine(b);
-Console.WriteLine(a == b);
-Console.WriteLine(a== new JobId(a.Value));
+
