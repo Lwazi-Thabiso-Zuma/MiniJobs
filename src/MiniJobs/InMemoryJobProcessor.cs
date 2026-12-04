@@ -2,11 +2,21 @@
 namespace MiniJobs;
 public sealed class InMemoryJobProcessor
 {
-	public InMemoryJobProcessor(JobProcessorOptions? options)
+	public InMemoryJobProcessor(JobProcessorOptions? options = null)
 	{
-		throw new NotImplementedException();
+	
+		options ??= new JobProcessorOptions();
 
-	}
+        if (options.WorkerCount < 1)
+    {
+            throw new  ArgumentOutOfRangeException(nameof(options.WorkerCount), "Must be at least 1.");
+        }
+
+        if(options.QueueCapacity < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options.QueueCapacity), "Must be at least 1.");
+        }
+    }
 
 	public void Start()
 	{
