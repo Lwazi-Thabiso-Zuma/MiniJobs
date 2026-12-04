@@ -24,4 +24,23 @@ public class InMemoryJobProcessorTests
 
 
     }
-}
+
+	[Fact]
+	public async Task Enqueued_job_runs_after_start()
+	{
+		//Arrange 
+		var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = 1 });
+
+		var jobRan = new TaskCompletionSource();
+
+		//Act 
+		processor.Start();
+		await processor.EnqueueAsync(_ =>
+        {
+			jobRan.SetResult();
+			return Task.CompletedTask;
+		});
+		//Assert
+		await jobRan.Task.WaitAsync(TimeSpan.FromSeconds(5));
+	}
+    }
