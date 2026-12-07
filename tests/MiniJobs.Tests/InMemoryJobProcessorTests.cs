@@ -43,4 +43,48 @@ public class InMemoryJobProcessorTests
 		//Assert
 		await jobRan.Task.WaitAsync(TimeSpan.FromSeconds(5));
 	}
+    [Fact]
+    public async Task A_failing_job_does_not_stop_its_worker()
+    {
+        // Arrange: only ONE worker, so if it dies, nothing else can run
+        var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = 1 });
+        var nextJobRan = new TaskCompletionSource();
+        processor.Start();
+
+        // Act: a job that crashes, then a normal job behind it
+        await processor.EnqueueAsync(_ => throw new InvalidOperationException("boom"));
+        await processor.EnqueueAsync(_ =>
+        {
+            nextJobRan.SetResult();
+            return Task.CompletedTask;
+        });
+
+        // Assert: the second job still ran
+        await nextJobRan.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
+
+	[Fact]
+	public async Task StopAsync_finishes_queued_jobs()
+	{
+		//Arrange: 2 workers, 20 jobs that each take a moment
+		var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = 2 });
+		processor.Start();
+		var finished = 0;
+
+        for (var i = 0; i < 20; i++)
+		{
+			await processor.EnqueueAsync(async ct =>
+            {
+                await Task.Delay(100);
+                Interlocked.Increment(ref finished);
+            });
+        }
+
+        //Act: stop, and wait for it to finish
+		await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        //Assert: every job finished before StopAsync returned
+		Assert.Equal(20, finished);
+    }
+
+}
