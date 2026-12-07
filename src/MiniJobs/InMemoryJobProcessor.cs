@@ -29,7 +29,14 @@ public sealed class InMemoryJobProcessor
 
     public async ValueTask<JobId> EnqueueAsync(Func<CancellationToken, Task> work, CancellationToken cancellationToken = default)
     {
-        await _queue.Writer.WriteAsync(work, cancellationToken);
+        try
+        {await _queue.Writer.WriteAsync(work, cancellationToken);
+        
+        }
+        catch(ChannelClosedException)
+        {
+            throw new InvalidOperationException("The job processor is not accepting new jobs. It may have been stopped.");
+        }
         return JobId.New();
     }
 

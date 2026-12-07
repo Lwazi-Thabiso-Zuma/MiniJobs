@@ -87,4 +87,16 @@ public class InMemoryJobProcessorTests
 		Assert.Equal(20, finished);
     }
 
+	[Fact]
+	public async Task EnqueueAsync_after_stop_throws()
+	{
+		//Arrange: start, then stop
+		var processor = new InMemoryJobProcessor();
+		processor.Start();
+		await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+		//Act + Assert: adding a job now must be rejected
+		await Assert.ThrowsAsync<InvalidOperationException>(() => processor.EnqueueAsync(_ => Task.CompletedTask).AsTask());
+    }
+
 }
