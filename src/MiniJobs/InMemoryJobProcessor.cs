@@ -54,6 +54,7 @@ public sealed class InMemoryJobProcessor
             try
             {
                 await work(CancellationToken.None);
+               
 
             }
             catch (Exception)
