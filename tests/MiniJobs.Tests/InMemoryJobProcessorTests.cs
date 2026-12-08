@@ -198,4 +198,45 @@ public class InMemoryJobProcessorTests
         // Assert 2: now the third job gets in
         await third.WaitAsync(TimeSpan.FromSeconds(5));
     }
+
+	[Fact]
+	public async Task Shutdown_deadline_cancels_running_jobs_queued_ones()
+	{
+        //Arrange: one worker,busy with a job that would run forever on its own
+        var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = 1 });
+		processor.Start();
+		var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var sawCancellation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var queuedJobRan = false;
+
+		await processor.EnqueueAsync(async ct =>
+        {
+            started.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                sawCancellation.SetResult();
+				throw;
+            }
+        });
+		// A second job, stuck in the queue behind the first
+        await processor.EnqueueAsync( ct =>
+		{
+			queuedJobRan = true;
+			return Task.CompletedTask;
+		});
+		await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+		//Act: stop, with a 200 ms deadline 
+
+		using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await processor.StopAsync(deadline.Token).WaitAsync(TimeSpan.FromSeconds(5));
+
+		//Assert
+		Assert.True(sawCancellation.Task.IsCompleted, "The running job should have seen the cancellation token.");
+		Assert.False(queuedJobRan, "The queued job should not have run, because the processor was stopped before it could start.");
+    }
 }

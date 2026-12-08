@@ -5,6 +5,7 @@ public sealed class InMemoryJobProcessor
 {
     private readonly Channel<Func<CancellationToken, Task>> _queue;
     private readonly int _workerCount;
+    private readonly CancellationTokenSource _shutdown = new();
     private Task[] _workers = [];
     public InMemoryJobProcessor(JobProcessorOptions? options = null)
     {
@@ -41,27 +42,35 @@ public sealed class InMemoryJobProcessor
         return JobId.New();
     }
 
-    public Task StopAsync(CancellationToken cancellationToken = default)
+    public async Task StopAsync(CancellationToken cancellationToken = default)
     {
        _queue.Writer.Complete();  //1. close the entrance: no new jobs 
-        return Task.WhenAll(_workers);//4. wait until every worker has finished and gone home
+
+        using var registration = cancellationToken.Register(() => _shutdown.Cancel()); //2. if the caller cancels, we will cancel our shutdown token
+        
+        await Task.WhenAll(_workers);//4. wait until every worker has finished and gone home
     }
 
     private async Task RunWorkerAsync()
     {
+        var token = _shutdown.Token;
 
         await foreach (var work in _queue.Reader.ReadAllAsync())
         {
-            try
+            if(token.IsCancellationRequested)
             {
-                await work(CancellationToken.None);
-               
+                continue;
+
+            }
+           try
+            {
+
+                await work(token);
 
             }
             catch (Exception)
             {
-               //The job failed. for now: ignore it and move on to the next job.
-
+                //The job failed for now
             }
         }
     }
