@@ -129,4 +129,73 @@ public class InMemoryJobProcessorTests
         Assert.Equal(jobCount, ids.Count);                    // every JobId was unique
         Assert.All(runs, count => Assert.Equal(1, count));    // every job ran exactly once
     }
+
+	[Fact]
+	public async Task Never_runs_more_jobs_at_once_than_WorkerCount()
+	{
+		//Arrange 
+		const int workerCount = 4;
+		var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = workerCount });
+		processor.Start();
+		var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var allWorkersBusy = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var running = 0;
+
+		//Act 1: guve every worker a job that waits at the gate 
+		for(var i = 0; i < workerCount; i++)
+		{
+			await processor.EnqueueAsync(async _ =>
+            {
+                Interlocked.Increment(ref running);
+                if (running == workerCount)
+                {
+                    allWorkersBusy.SetResult();
+                }
+                await gate.Task;
+               
+            });
+        }
+		//Assert 1: all 4 started, so they really run at the same time 
+		await allWorkersBusy.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+		//Act 2: one extra job while every worker is busy 
+		var extraStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		await processor.EnqueueAsync( _ =>
+		{
+			extraStarted.SetResult();
+			return Task.CompletedTask;
+		});
+		await Task.Delay(300);
+
+        // Assert 2: the extra job must Not have started yet 
+        Assert.False(extraStarted.Task.IsCompleted, "The extra job started while all workers were busy");
+
+		//Act 3: open the gate 
+		gate.SetResult();
+
+		//Assert 3: now a worker is free, so the extra job runs
+		await extraStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+	[Fact]
+	public async Task EnqueuedAsync_waits_while_the_queue_is_full()
+	{
+		//arrange: room for 2 jobs, and Not started, so nothing takes jobs out
+		var processor = new InMemoryJobProcessor(new JobProcessorOptions {WorkerCount=1, QueueCapacity = 2 });
+		await processor.EnqueueAsync(_ => Task.CompletedTask);
+		await processor.EnqueueAsync(_ => Task.CompletedTask);
+
+		//Act 1: a third job, but the queue is full 
+		var third = processor.EnqueueAsync(_ => Task.CompletedTask).AsTask();
+		await Task.Delay(200);
+
+		//assert 1: its still waiting for space 
+		Assert.False(third.IsCompleted,"The queue was full, so EnqueueAsync should still be waiting.");
+
+		// Act 2: Start the workers, which  take jobs out and make space
+		processor.Start();
+
+        // Assert 2: now the third job gets in
+        await third.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }

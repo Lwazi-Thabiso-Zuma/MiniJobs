@@ -20,10 +20,11 @@ public sealed class InMemoryJobProcessor
     }
     public void Start()
     {
-        _workers = new Task[_workerCount];
-        for (var i = 0; i < _workerCount; i++)
+        _workers = new Task[_workerCount ];
+        for (var i = 0; i < _workerCount ; i++)
         {
             _workers[i] = Task.Run(RunWorkerAsync);
+
         }
     }
 
