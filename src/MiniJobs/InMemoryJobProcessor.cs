@@ -3,7 +3,9 @@ namespace MiniJobs;
 
 public sealed class InMemoryJobProcessor
 {
-    private readonly Channel<Func<CancellationToken, Task>> _queue;
+   private sealed record QueuedJob(JobId Id, Func<CancellationToken, Task> Work);
+
+    private readonly Channel<QueuedJob> _queue;
     private readonly int _workerCount;
     private readonly CancellationTokenSource _shutdown = new();
     private Task[] _workers = [];
@@ -16,7 +18,7 @@ public sealed class InMemoryJobProcessor
         ArgumentOutOfRangeException.ThrowIfLessThan(options.QueueCapacity, 1);
 
         _workerCount = options.WorkerCount;
-        _queue = Channel.CreateBounded<Func<CancellationToken, Task>>(options.QueueCapacity);
+        _queue = Channel.CreateBounded<QueuedJob>(options.QueueCapacity);
 
     }
     public void Start()
@@ -31,15 +33,16 @@ public sealed class InMemoryJobProcessor
 
     public async ValueTask<JobId> EnqueueAsync(Func<CancellationToken, Task> work, CancellationToken cancellationToken = default)
     {
+        var job = new QueuedJob(JobId.New(), work);
         try
-        {await _queue.Writer.WriteAsync(work, cancellationToken);
+        {await _queue.Writer.WriteAsync(job, cancellationToken);
         
         }
         catch(ChannelClosedException)
         {
             throw new InvalidOperationException("The job processor is not accepting new jobs. It may have been stopped.");
         }
-        return JobId.New();
+        return job.Id;
     }
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
@@ -55,7 +58,7 @@ public sealed class InMemoryJobProcessor
     {
         var token = _shutdown.Token;
 
-        await foreach (var work in _queue.Reader.ReadAllAsync())
+        await foreach (var job in _queue.Reader.ReadAllAsync())
         {
             if(token.IsCancellationRequested)
             {
@@ -65,7 +68,7 @@ public sealed class InMemoryJobProcessor
            try
             {
 
-                await work(token);
+                await job.Work(token);
 
             }
             catch (Exception)

@@ -192,21 +192,15 @@ These are deliberate for now and planned for later milestones:
 
 
 
-<!--
+\- \*\*`using` + `return` can break async code.\*\* My `StopAsync` returned `Task.WhenAll(...)` instead of awaiting it, so the `using` block cleaned up the cancellation link before the deadline could fire, and shutdown hung forever. If a method has `using` or `try/finally`, await the task instead of returning it.
 
-Write 4–6 bullets in YOUR OWN words. Some prompts:
+\- \*\*`count++` isn't safe across threads.\*\* It's three steps (read, add, write), so two workers can both read 5 and both write 6, which loses an update. `Interlocked.Increment` does it as one atomic step.
 
-\- What surprised you about async/await or ValueTask?
+\- \*\*Never trust a test you haven't seen fail.\*\* Several of my concurrency tests passed on the first run, so I sabotaged the code on purpose (duplicating jobs, adding an extra worker, removing the queue limit) to prove each test would actually catch that bug.
 
-\- What was the hardest bug, and how did you find it? (the StopAsync "using + return" bug is a great one)
+\- \*\*Lambdas capture variables, not values.\*\* Inside a `for` loop, jobs that ran later all saw the loop's latest `i`. Copying it into a new variable each round (`var index = i;`) fixed it.
 
-\- Why does Interlocked.Increment exist? What goes wrong with count++?
+\- \*\*Cancellation in .NET is cooperative.\*\* You can't force-stop a running task. You can only signal it through a `CancellationToken`, and the job has to pass that token on to whatever it awaits.
 
-\- Why "never trust a test you haven't seen fail"?
-
-\- What did the `var index = i;` closure trap teach you?
-
-Delete this comment when you're done.
-
-\-->
+\- \*\*Don't leak implementation details through exceptions.\*\* I catch the internal `ChannelClosedException` and throw an `InvalidOperationException` instead, so users of the library don't depend on how the queue is built inside.
 
