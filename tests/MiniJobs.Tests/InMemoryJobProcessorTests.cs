@@ -239,4 +239,23 @@ public class InMemoryJobProcessorTests
 		Assert.True(sawCancellation.Task.IsCompleted, "The running job should have seen the cancellation token.");
 		Assert.False(queuedJobRan, "The queued job should not have run, because the processor was stopped before it could start.");
     }
+
+	[Fact]
+	public void Constructor_rejects_zero_max_attempts()
+	{
+		//Arrange 
+		var options = new JobProcessorOptions { MaxAttempts = 0 };
+
+        //Act + Assert
+		Assert.Throws<ArgumentOutOfRangeException>(() => new InMemoryJobProcessor(options));
+    }
+
+	[Fact]
+	public void Contructor_rejects_negative_retry_base_delay()
+    {
+        //Arrange 
+        var options = new JobProcessorOptions { RetryBaseDelay = TimeSpan.FromSeconds(-1) };
+        //Act + Assert
+        Assert.Throws<ArgumentOutOfRangeException>(() => new InMemoryJobProcessor(options));
+    }
 }

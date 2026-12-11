@@ -16,6 +16,9 @@ public sealed class InMemoryJobProcessor
 
         ArgumentOutOfRangeException.ThrowIfLessThan(options.WorkerCount, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.QueueCapacity, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.RetryBaseDelay, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxAttempts, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.RetryBaseDelay,TimeSpan.Zero);
 
         _workerCount = options.WorkerCount;
         _queue = Channel.CreateBounded<QueuedJob>(options.QueueCapacity);
