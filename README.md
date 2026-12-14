@@ -103,3 +103,22 @@ These are deliberate for now and planned for later milestones:
 - Jobs and dead letters live in memory only, so a crash loses anything still queued.
 - A worker sits idle while it waits to retry a job (delayed jobs in milestone 5 will fix this).
 - Calling `Start` or `StopAsync` more than once isn't guarded yet.
+
+## Roadmap
+
+- [x] **Milestone 1:** in-memory queue, worker pool, graceful shutdown
+- [x] **Milestone 2:** retries with exponential backoff, failure tracking, dead-letter list
+- [ ] **Milestone 3:** `Enqueue<T>(x => x.Method(args))` using expression trees
+- [ ] **Milestone 4:** persistence in SQLite (raw `Microsoft.Data.Sqlite`)
+- [ ] **Milestone 5:** delayed and recurring (cron) jobs
+- [ ] **Milestone 6:** `IHostedService` hosting and a minimal-API dashboard
+
+## What I learned
+
+- **`using` + `return` can break async code.** My `StopAsync` returned `Task.WhenAll(...)` instead of awaiting it, so the `using` block cleaned up the cancellation link before the deadline could fire, and shutdown hung forever. If a method has `using` or `try/finally`, await the task instead of returning it.
+- **`count++` isn't safe across threads.** It's three steps (read, add, write), so two workers can both read 5 and both write 6, which loses an update. `Interlocked.Increment` does it as one atomic step.
+- **Never trust a test you haven't seen fail.** Several of my concurrency tests passed on the first run, so I sabotaged the code on purpose (duplicating jobs, adding an extra worker, removing the queue limit) to prove each test would actually catch that bug.
+- **Lambdas capture variables, not values.** Inside a `for` loop, jobs that ran later all saw the loop's latest `i`. Copying it into a new variable each round (`var index = i;`) fixed it.
+- **Cancellation in .NET is cooperative.** You can't force-stop a running task. You can only signal it through a `CancellationToken`, and the job has to pass that token on to whatever it awaits.
+- **Don't leak implementation details through exceptions.** I catch the internal `ChannelClosedException` and throw an `InvalidOperationException` instead, so users of the library don't depend on how the queue is built inside.
+
