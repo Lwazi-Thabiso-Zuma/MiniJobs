@@ -258,4 +258,69 @@ public class InMemoryJobProcessorTests
         //Act + Assert
         Assert.Throws<ArgumentOutOfRangeException>(() => new InMemoryJobProcessor(options));
     }
+	[Fact]
+	public async Task A_failing_job_is_retried_until_it_succeeds()
+	{
+		//Arrange: up to 3 attempts. no waiting in between 
+		var processor = new InMemoryJobProcessor(new JobProcessorOptions
+		{
+			WorkerCount = 1,
+			MaxAttempts = 3,
+			RetryBaseDelay = TimeSpan.Zero
+
+
+		});
+		processor.Start();
+		var attempts = 0;
+		var succeeded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		//Act: a job that fails the first 2 times, then works
+		await processor.EnqueueAsync(_ =>
+		{
+			attempts++;
+			if (attempts < 3)
+			{
+				throw new InvalidOperationException("boom");
+
+			}
+
+			succeeded.SetResult();
+			return Task.CompletedTask;
+		});
+
+		//Assert: it eventually succeeded, on exaclty the 3rd attempt
+		await succeeded.Task.WaitAsync(TimeSpan.FromSeconds(5));
+		Assert.Equal(3, attempts);
+    }
+
+	[Fact]
+	public async Task A_job_that_always_fails_ends_up_in_Deadletters()
+	{
+		//Arrange 
+		var processor = new InMemoryJobProcessor(new JobProcessorOptions
+        {
+            WorkerCount = 1,
+            MaxAttempts = 3,
+            RetryBaseDelay = TimeSpan.Zero
+        });
+
+		processor.Start();
+		var attempts = 0;
+
+
+		//Act: a job that fails every signle time 
+		var id = await processor.EnqueueAsync(_ =>
+		{
+			attempts++;
+			throw new InvalidOperationException("WhatsApp is down");
+		});
+		await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+		//Assert
+		Assert.Equal(3, attempts);
+		var failed = Assert.Single(processor.DeadLetters);
+        Assert.Equal(id, failed.Id);
+        Assert.Equal(3, failed.Attempts);
+		Assert.Equal("WhatsApp is down", failed.LastError.Message);
+    }
 }

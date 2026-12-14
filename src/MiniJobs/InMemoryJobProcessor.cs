@@ -1,4 +1,5 @@
 ﻿using System.Threading.Channels;
+using System.Collections.Concurrent;
 namespace MiniJobs;
 
 public sealed class InMemoryJobProcessor
@@ -7,7 +8,10 @@ public sealed class InMemoryJobProcessor
 
     private readonly Channel<QueuedJob> _queue;
     private readonly int _workerCount;
+    private readonly int _maxAttempts;
     private readonly CancellationTokenSource _shutdown = new();
+
+    private readonly ConcurrentQueue<FailedJob> _deadLetters = new();
     private Task[] _workers = [];
     public InMemoryJobProcessor(JobProcessorOptions? options = null)
     {
@@ -16,14 +20,16 @@ public sealed class InMemoryJobProcessor
 
         ArgumentOutOfRangeException.ThrowIfLessThan(options.WorkerCount, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(options.QueueCapacity, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.RetryBaseDelay, TimeSpan.Zero);
+
         ArgumentOutOfRangeException.ThrowIfLessThan(options.MaxAttempts, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(options.RetryBaseDelay,TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(options.RetryBaseDelay, TimeSpan.Zero);
 
         _workerCount = options.WorkerCount;
-        _queue = Channel.CreateBounded<QueuedJob>(options.QueueCapacity);
+        _maxAttempts = options.MaxAttempts;
+        _queue = Channel.CreateBounded<QueuedJob>(options.QueueCapacity); }
 
-    }
+        public IReadOnlyCollection<FailedJob> DeadLetters => _deadLetters.ToArray();
+    
     public void Start()
     {
         _workers = new Task[_workerCount ];
@@ -68,16 +74,32 @@ public sealed class InMemoryJobProcessor
                 continue;
 
             }
-           try
-            {
+          
 
-                await job.Work(token);
+                await RunWithRetriesAsync(job, token);
 
             }
-            catch (Exception)
+            
+        }
+
+    private async Task RunWithRetriesAsync(QueuedJob job, CancellationToken token)
+    {
+        for (var attempt = 1; attempt <= _maxAttempts; attempt++)
+        {
+            try
             {
-                //The job failed for now
+                await job.Work(token);
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (attempt == _maxAttempts)
+                {
+                    _deadLetters.Enqueue(new FailedJob(job.Id, attempt, ex));
+                }
+              
             }
         }
     }
-}// the class's closing brace comes after the method
+    }
+// the class's closing brace comes after the method
