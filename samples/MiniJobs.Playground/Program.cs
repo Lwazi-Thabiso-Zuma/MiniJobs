@@ -1,26 +1,37 @@
 ﻿using MiniJobs;
 
-var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = 4, QueueCapacity = 10 });
+var processor = new InMemoryJobProcessor(new JobProcessorOptions
+{
+    WorkerCount = 4,
+    QueueCapacity = 10,
+    MaxAttempts = 3,
+    RetryBaseDelay = TimeSpan.FromMilliseconds(200),
+});
 processor.Start();
 
-for(var i = 1; i <= 20; i++)
+for (var i = 1; i <= 20; i++)
 {
     var number = i;
-    var id = await processor.EnqueueAsync(async ct =>
+    var attempt = 0;
+    await processor.EnqueueAsync(async ct =>
     {
-    await Task.Delay(Random.Shared.Next(100, 600), ct);
-        if(Random.Shared.Next(5) == 0)
+        attempt++;
+        await Task.Delay(Random.Shared.Next(100, 400), ct);   // pretend to send a reminder
+        if (Random.Shared.Next(2) == 0)                       // 50% chance this attempt fails
         {
-
-            throw new InvalidOperationException($"Job {number} failed.");
-
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  reminder #{number,2}  attempt {attempt}: FAILED");
+            throw new InvalidOperationException($"Reminder #{number} failed on attempt {attempt}");
         }
-        Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  thread {Environment.CurrentManagedThreadId,2}  sent reminder #{number}");
+        Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  reminder #{number,2}  attempt {attempt}: sent");
     });
-    Console.WriteLine($"{DateTime.Now:HH:mm:ss.fff}  queued reminder #{number}  (job {id})");
 }
 
-using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 await processor.StopAsync(deadline.Token);
-Console.WriteLine("All done.");
 
+Console.WriteLine();
+Console.WriteLine($"Dead letters: {processor.DeadLetters.Count}");
+foreach (var failed in processor.DeadLetters)
+{
+    Console.WriteLine($"  job {failed.Id} gave up after {failed.Attempts} attempts: {failed.LastError.Message}");
+}
