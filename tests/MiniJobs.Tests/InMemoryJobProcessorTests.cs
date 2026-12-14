@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 namespace MiniJobs.Tests;
 
 public class InMemoryJobProcessorTests
@@ -46,24 +47,24 @@ public class InMemoryJobProcessorTests
 	[Fact]
 	public async Task A_failing_job_does_not_stop_its_worker()
 	{
-		// Arrange: only ONE worker, so if it dies, nothing else can run
-		var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = 1 });
-		var nextJobRan = new TaskCompletionSource();
-		processor.Start();
+        // Arrange: only ONE worker, so if it dies, nothing else can run
+        var processor = new InMemoryJobProcessor(new JobProcessorOptions { WorkerCount = 1, MaxAttempts = 1 });   // ← CHANGED
+        var nextJobRan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);           // ← tidied
+        processor.Start();
 
-		// Act: a job that crashes, then a normal job behind it
-		await processor.EnqueueAsync(_ => throw new InvalidOperationException("boom"));
-		await processor.EnqueueAsync(_ =>
-		{
-			nextJobRan.SetResult();
-			return Task.CompletedTask;
-		});
+        // Act: a job that crashes, then a normal job behind it
+        await processor.EnqueueAsync(_ => throw new InvalidOperationException("boom"));
+        await processor.EnqueueAsync(_ =>
+        {
+            nextJobRan.SetResult();
+            return Task.CompletedTask;
+        });
 
-		// Assert: the second job still ran
-		await nextJobRan.Task.WaitAsync(TimeSpan.FromSeconds(5));
-	}
+        // Assert: the second job still ran
+        await nextJobRan.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 
-	[Fact]
+    [Fact]
 	public async Task StopAsync_finishes_queued_jobs()
 	{
 		//Arrange: 2 workers, 20 jobs that each take a moment
@@ -238,6 +239,7 @@ public class InMemoryJobProcessorTests
 		//Assert
 		Assert.True(sawCancellation.Task.IsCompleted, "The running job should have seen the cancellation token.");
 		Assert.False(queuedJobRan, "The queued job should not have run, because the processor was stopped before it could start.");
+		Assert.Empty(processor.DeadLetters);//Cancelled jobs are NOT failures
     }
 
 	[Fact]
@@ -323,4 +325,65 @@ public class InMemoryJobProcessorTests
         Assert.Equal(3, failed.Attempts);
 		Assert.Equal("WhatsApp is down", failed.LastError.Message);
     }
+
+	[Fact]
+	public async Task Waits_between_attempts_grow()
+	{
+		//Arrange: 3 Attempts, starting with a 100 ms wait
+		var processor = new InMemoryJobProcessor(new JobProcessorOptions
+        {
+            WorkerCount = 1,
+            MaxAttempts = 3,
+            RetryBaseDelay = TimeSpan.FromMilliseconds(100)
+        });
+		processor.Start();
+		var stopwatch = Stopwatch.StartNew();
+		var attemptTimes = new List<TimeSpan>();
+
+		//Act: a job that always fail, recording WHEN Each attempt happened
+		await processor.EnqueueAsync(_ =>
+		{
+			attemptTimes.Add(stopwatch.Elapsed);
+			throw new InvalidOperationException("Still down");
+
+
+		});
+		await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+		//Assert
+		Assert.Equal(3,attemptTimes.Count);
+		var firstWait = attemptTimes[1] - attemptTimes[0];
+		var secondWait = attemptTimes[2] - attemptTimes[1];
+        Assert.True(firstWait >= TimeSpan.FromMilliseconds(90), $"First wait was only {firstWait.TotalMilliseconds:F0} ms");
+        Assert.True(secondWait >= TimeSpan.FromMilliseconds(180), $"Second wait was only {secondWait.TotalMilliseconds:F0} ms");
+        Assert.True(secondWait > firstWait, "The second wait should be longer than the first");
+    }
+	[Fact]
+	public async Task Shutdown_headline_interrupts_a_retry_wait()
+	{
+        //Arrange: a failing job with a long wait before its retry
+        var processor = new InMemoryJobProcessor(new JobProcessorOptions
+        {
+            WorkerCount = 1,
+            MaxAttempts = 3,
+            RetryBaseDelay = TimeSpan.FromSeconds(30)
+        });
+
+		processor.Start();
+		var firstAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		await processor.EnqueueAsync(_ =>
+		{
+			firstAttempt.TrySetResult();
+			throw new InvalidOperationException("Down");
+        });
+
+		await firstAttempt.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+		//Act + Assert: stop with a 200 ms deadline. It must NOT sit Through the 30s wait.
+		using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await processor.StopAsync(deadline.Token).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
 }
+
